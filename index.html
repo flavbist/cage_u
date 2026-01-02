@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ottimizzatore Imballaggi Logistica</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body { background-color: #f3f4f6; font-family: sans-serif; }
+        #canvas-container { width: 100%; height: 550px; background: #cbd5e1; border-radius: 12px; overflow: hidden; position: relative; cursor: move; border: 4px solid white; box-shadow: inset 0 2px 10px rgba(0,0,0,0.1); }
+        .input-group { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { opacity: 1; }
+        .strategy-card { cursor: pointer; border: 2px solid transparent; transition: all 0.2s; }
+        .strategy-card.active { border-color: #4f46e5; background-color: #f5f3ff; }
+        #loading-indicator { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 20; background: rgba(0,0,0,0.7); color: white; padding: 1rem 2rem; border-radius: 99px; }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-7xl mx-auto">
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-slate-800">📦 LogiPack Optimizer PRO</h1>
+            <p class="text-slate-600">Simulazione Gravità Reale e Layout Stabile</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div class="space-y-6 lg:col-span-1">
+                <div class="input-group">
+                    <div class="flex justify-between items-center mb-4 border-b pb-2">
+                        <h2 class="text-xl font-semibold text-slate-700">1. Contenuto</h2>
+                        <button onclick="addBoxType()" class="bg-blue-600 text-white px-4 py-1 rounded-full text-sm hover:bg-blue-700 font-bold shadow-md">+ Aggiungi</button>
+                    </div>
+                    <div id="box-types-list" class="space-y-4 max-h-[350px] overflow-y-auto pr-2"></div>
+                </div>
+
+                <div class="input-group">
+                    <h2 class="text-xl font-semibold mb-4 border-b pb-2 text-slate-700">2. Parametri</h2>
+                    <div class="mb-4">
+                        <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Vincolo Base Max (cm)</label>
+                        <input type="number" id="max-width" value="100" class="w-full border rounded p-2 text-sm focus:ring-2 focus:ring-blue-500">
+                    </div>
+
+                    <button onclick="calculateLayout()" class="w-full bg-indigo-600 text-white py-4 rounded-xl font-bold hover:bg-indigo-700 transition-all shadow-lg uppercase tracking-wider">
+                        Calcola e Centra
+                    </button>
+                    <p class="text-[10px] text-gray-400 mt-2 text-center italic">L'algoritmo calcola il supporto gravitazionale per ogni collo.</p>
+                </div>
+            </div>
+
+            <div class="lg:col-span-2 space-y-4">
+                <div id="canvas-container">
+                    <div id="loading-indicator">Calcolo in corso...</div>
+                    <div id="stats-overlay" class="absolute top-4 left-4 bg-slate-900/90 text-white p-5 rounded-xl text-sm z-10 pointer-events-none backdrop-blur-sm border border-white/10 shadow-2xl">
+                        <div class="font-bold border-b border-white/20 mb-3 pb-1 text-indigo-300">INFO CASSA:</div>
+                        <div class="grid grid-cols-2 gap-x-6 gap-y-2">
+                            <span>L x P:</span> <span id="res-base" class="font-mono text-yellow-400 font-bold">-</span>
+                            <span>Altezza:</span> <span id="res-h" class="font-mono text-yellow-400 font-bold">-</span>
+                            <span class="border-t border-white/10 pt-1 font-bold">Peso Totale:</span> <span id="res-weight" class="font-mono text-green-400 font-bold border-t border-white/10 pt-1">-</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div id="result-details" class="bg-white p-6 rounded-lg shadow hidden">
+                    <h3 class="font-bold text-lg mb-4 text-slate-800 border-b pb-2 text-indigo-700">Dettagli Struttura</h3>
+                    <div id="load-summary" class="text-sm text-gray-700"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let scene, camera, renderer, container, modelGroup;
+        let boxTypesCount = 0;
+
+        function initThree() {
+            container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xf1f5f9);
+            
+            camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 1, 20000);
+            camera.position.set(200, 200, 200);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            modelGroup = new THREE.Group();
+            scene.add(modelGroup);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+            const sun = new THREE.DirectionalLight(0xffffff, 0.5);
+            sun.position.set(100, 300, 100);
+            scene.add(sun);
+
+            // Orbit Manuale
+            let isDragging = false;
+            let prevMouse = { x: 0, y: 0 };
+            container.onmousedown = () => isDragging = true;
+            window.onmouseup = () => isDragging = false;
+            container.onmousemove = e => {
+                if(isDragging) {
+                    modelGroup.rotation.y += (e.offsetX - prevMouse.x) * 0.01;
+                    modelGroup.rotation.x += (e.offsetY - prevMouse.y) * 0.01;
+                }
+                prevMouse = { x: e.offsetX, y: e.offsetY };
+            };
+            
+            container.addEventListener('wheel', e => {
+                const f = e.deltaY > 0 ? 1.1 : 0.9;
+                camera.position.multiplyScalar(f);
+                e.preventDefault();
+            }, {passive: false});
+
+            window.onresize = () => {
+                camera.aspect = container.clientWidth / container.clientHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(container.clientWidth, container.clientHeight);
+            };
+
+            animate();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+        }
+
+        function addBoxType() {
+            boxTypesCount++;
+            const id = `box-type-${boxTypesCount}`;
+            const div = document.createElement('div');
+            div.id = id;
+            div.className = "p-4 border border-slate-200 rounded-lg bg-slate-50 relative group shadow-sm";
+            div.innerHTML = `
+                <button onclick="removeBoxType('${id}')" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-6 h-6 text-xs flex items-center justify-center shadow-sm">✕</button>
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="col-span-2 flex items-center gap-2">
+                         <span class="w-3 h-3 rounded-full" style="background-color: hsl(${Math.random()*360}, 70%, 50%)"></span>
+                         <input type="text" class="text-sm font-bold border-none bg-transparent w-full" value="Collo ${boxTypesCount}">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] text-gray-400 uppercase font-bold">Dim (L x H x P)</label>
+                        <div class="flex gap-1 mt-1">
+                            <input type="number" class="w-full text-xs border rounded p-1 box-w" value="40">
+                            <input type="number" class="w-full text-xs border rounded p-1 box-h" value="30">
+                            <input type="number" class="w-full text-xs border rounded p-1 box-d" value="30">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div><label class="block text-[10px] text-gray-400 uppercase font-bold">Q.tà</label>
+                        <input type="number" class="w-full text-xs border rounded p-1 box-q" value="4"></div>
+                        <div><label class="block text-[10px] text-gray-400 uppercase font-bold">Peso</label>
+                        <input type="number" class="w-full text-xs border rounded p-1 box-kg" value="5"></div>
+                    </div>
+                </div>
+            `;
+            document.getElementById('box-types-list').appendChild(div);
+            calculateLayout();
+        }
+
+        function removeBoxType(id) {
+            document.getElementById(id).remove();
+            calculateLayout();
+        }
+
+        function calculateLayout() {
+            const loader = document.getElementById('loading-indicator');
+            loader.style.display = 'block';
+
+            // Timeout minimo per permettere alla UI di mostrare il loader
+            setTimeout(() => {
+                while(modelGroup.children.length > 0) modelGroup.remove(modelGroup.children[0]);
+                
+                const maxWidth = parseFloat(document.getElementById('max-width').value) || 100;
+                const items = [];
+                let totalWeight = 0;
+
+                document.querySelectorAll('#box-types-list > div').forEach(div => {
+                    const w = parseFloat(div.querySelector('.box-w').value) || 0;
+                    const h = parseFloat(div.querySelector('.box-h').value) || 0;
+                    const d = parseFloat(div.querySelector('.box-d').value) || 0;
+                    const q = parseInt(div.querySelector('.box-q').value) || 0;
+                    const kg = parseFloat(div.querySelector('.box-kg').value) || 0;
+                    if (q > 0) {
+                        totalWeight += (kg * q);
+                        items.push({ w, h, d, q, color: div.querySelector('.w-3').style.backgroundColor });
+                    }
+                });
+
+                if (items.length === 0) {
+                    loader.style.display = 'none';
+                    return;
+                }
+
+                // Ordina per area della base (stabilità)
+                items.sort((a,b) => (b.w * b.d) - (a.w * a.d));
+
+                let placed = [];
+                let maxW = 0, maxD = 0, maxH = 0;
+
+                for (let item of items) {
+                    for (let i = 0; i < item.q; i++) {
+                        let found = false;
+                        // Step di ricerca dinamico basato sulla dimensione dell'item
+                        const step = 5; 
+
+                        for (let y = 0; !found && y < 1000; y += step) {
+                            for (let z = 0; z <= maxWidth - item.d && !found; z += step) {
+                                for (let x = 0; x <= maxWidth - item.w && !found; x += step) {
+                                    
+                                    let collision = false;
+                                    let hasSupport = (y === 0);
+
+                                    for (let p of placed) {
+                                        // Collision check
+                                        if (!(x + item.w <= p.x || x >= p.x + p.w || 
+                                              y + item.h <= p.y || y >= p.y + p.h || 
+                                              z + item.d <= p.z || z >= p.z + p.d)) {
+                                            collision = true;
+                                            break;
+                                        }
+                                        // Support check (sotto l'item attuale)
+                                        if (!hasSupport && y > 0 && y === p.y + p.h) {
+                                            if (!(x + item.w <= p.x || x >= p.x + p.w || 
+                                                  z + item.d <= p.z || z >= p.z + p.d)) {
+                                                hasSupport = true;
+                                            }
+                                        }
+                                    }
+
+                                    if (!collision && hasSupport) {
+                                        placed.push({ x, y, z, w: item.w, h: item.h, d: item.d, color: item.color });
+                                        maxW = Math.max(maxW, x + item.w);
+                                        maxD = Math.max(maxD, z + item.d);
+                                        maxH = Math.max(maxH, y + item.h);
+                                        found = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Rendi
+                placed.forEach(p => {
+                    const g = new THREE.BoxGeometry(p.w - 0.1, p.h - 0.1, p.d - 0.1);
+                    const m = new THREE.MeshPhongMaterial({ color: p.color, shininess: 20 });
+                    const mesh = new THREE.Mesh(g, m);
+                    // Centriamo il gruppo
+                    mesh.position.set(p.x + p.w/2 - maxW/2, p.y + p.h/2 - maxH/2, p.z + p.d/2 - maxD/2);
+                    modelGroup.add(mesh);
+                    
+                    const ed = new THREE.EdgesGeometry(g);
+                    const line = new THREE.LineSegments(ed, new THREE.LineBasicMaterial({color: 0x000000, opacity: 0.1, transparent: true}));
+                    line.position.copy(mesh.position);
+                    modelGroup.add(line);
+                });
+
+                // Cassa e Base
+                const cg = new THREE.BoxGeometry(maxW + 0.5, maxH + 0.5, maxD + 0.5);
+                const cw = new THREE.LineSegments(new THREE.EdgesGeometry(cg), new THREE.LineBasicMaterial({color: 0x78350f}));
+                modelGroup.add(cw);
+
+                const bmesh = new THREE.Mesh(new THREE.BoxGeometry(maxW + 6, 2, maxD + 6), new THREE.MeshPhongMaterial({color: 0x92400e}));
+                bmesh.position.y = -maxH/2 - 1;
+                modelGroup.add(bmesh);
+
+                // CAMERA RESET
+                const dist = Math.max(maxW, maxH, maxD) * 1.8;
+                camera.position.set(dist, dist, dist);
+                camera.lookAt(0, 0, 0);
+                modelGroup.rotation.set(0.3, -0.5, 0);
+
+                // UI UPDATE
+                document.getElementById('res-base').innerText = `${maxW.toFixed(0)} x ${maxD.toFixed(0)} cm`;
+                document.getElementById('res-h').innerText = maxH.toFixed(0) + " cm";
+                document.getElementById('res-weight').innerText = totalWeight.toFixed(1) + " kg";
+                document.getElementById('result-details').classList.remove('hidden');
+                document.getElementById('load-summary').innerHTML = `
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="p-3 bg-blue-50 rounded border border-blue-100">
+                            <p class="text-[10px] uppercase font-bold text-blue-600">Volume Totale</p>
+                            <p class="text-lg font-bold">${((maxW*maxD*maxH)/1000).toFixed(1)} Litri</p>
+                        </div>
+                        <div class="p-3 bg-green-50 rounded border border-green-100">
+                            <p class="text-[10px] uppercase font-bold text-green-600">Pressione Base</p>
+                            <p class="text-lg font-bold">${(totalWeight / (maxW*maxD/10000)).toFixed(1)} kg/m²</p>
+                        </div>
+                    </div>
+                `;
+                loader.style.display = 'none';
+            }, 100);
+        }
+
+        window.onload = () => { initThree(); addBoxType(); };
+    </script>
+</body>
+</html>
